@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { router, protectedProcedure, publicProcedure } from "./trpc.js";
 import { SpendCategory } from "@rewardwise/shared";
+import { linkingRouter } from "./linking.js";
+import { transactionsRouter } from "./transactions.js";
 
 export const appRouter = router({
   // Health check
@@ -8,6 +10,12 @@ export const appRouter = router({
     status: "ok",
     timestamp: new Date().toISOString(),
   })),
+
+  // ─── Account Linking (E1) ───
+  linking: linkingRouter,
+
+  // ─── Transactions (E2) ───
+  transactions: transactionsRouter,
 
   // ─── Cards ───
 

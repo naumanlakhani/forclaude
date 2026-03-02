@@ -46,8 +46,10 @@ model Connection {
   userId               String             @map("user_id") @db.Uuid
   provider             AggregatorProvider
   providerConnectionId String             @map("provider_connection_id")
+  accessToken          String?            @map("access_token") // encrypted in production
   institutionName      String?            @map("institution_name")
   status               ConnectionStatus   @default(active)
+  syncCursor           String?            @map("sync_cursor") // Plaid transactions/sync cursor
   lastRefresh          DateTime?          @map("last_refresh")
   reauthRequired       Boolean            @default(false) @map("reauth_required")
   createdAt            DateTime           @default(now()) @map("created_at")
@@ -57,6 +59,7 @@ model Connection {
   accounts Account[]
 
   @@unique([provider, providerConnectionId])
+  @@index([userId])
   @@map("connections")
 }
 

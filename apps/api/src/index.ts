@@ -6,6 +6,9 @@ import {
 } from "@trpc/server/adapters/fastify";
 import { appRouter, type AppRouter } from "./trpc/router.js";
 import { createContext } from "./trpc/context.js";
+import { registerWebhooks } from "./routes/webhooks.js";
+import { startTransactionRefreshWorker } from "./workers/transaction-refresh.js";
+import { startDataRetentionWorker, scheduleDataRetentionJobs } from "./workers/data-retention.js";
 import { env } from "./env.js";
 
 async function main() {
@@ -39,9 +42,17 @@ async function main() {
     timestamp: new Date().toISOString(),
   }));
 
-  // Webhook endpoints will be added here (Plaid, MX)
-  // server.post("/webhooks/plaid", ...)
-  // server.post("/webhooks/mx", ...)
+  // Webhook endpoints (Plaid, MX)
+  await registerWebhooks(server);
+
+  // Start BullMQ workers
+  startTransactionRefreshWorker();
+  startDataRetentionWorker();
+
+  // Schedule recurring jobs
+  await scheduleDataRetentionJobs().catch((err) => {
+    server.log.warn("Failed to schedule data retention jobs (Redis may be unavailable):", err);
+  });
 
   // Start
   await server.listen({ port: env.PORT, host: "0.0.0.0" });
