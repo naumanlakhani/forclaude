@@ -1,0 +1,315 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth (managed by Supabase, referenced here) ───
+
+model User {
+  id          String   @id @default(uuid()) @db.Uuid
+  email       String   @unique
+  name        String?
+  preferences Json     @default("{\"maximizeMode\":\"auto\",\"dataRetentionDays\":90,\"reminderSchedule\":[30,14,7,2]}")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  connections       Connection[]
+  userCards         UserCard[]
+  merchantOverrides UserMerchantOverride[]
+  reminders         Reminder[]
+  chatSessions      ChatSession[]
+  auditLogs         AuditLog[]
+
+  @@map("users")
+}
+
+// ─── Financial Aggregation ───
+
+enum AggregatorProvider {
+  plaid
+  mx
+}
+
+enum ConnectionStatus {
+  active
+  degraded
+  reauth_required
+  disconnected
+}
+
+model Connection {
+  id                   String             @id @default(uuid()) @db.Uuid
+  userId               String             @map("user_id") @db.Uuid
+  provider             AggregatorProvider
+  providerConnectionId String             @map("provider_connection_id")
+  institutionName      String?            @map("institution_name")
+  status               ConnectionStatus   @default(active)
+  lastRefresh          DateTime?          @map("last_refresh")
+  reauthRequired       Boolean            @default(false) @map("reauth_required")
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accounts Account[]
+
+  @@unique([provider, providerConnectionId])
+  @@map("connections")
+}
+
+enum AccountType {
+  credit
+  checking
+  savings
+  other
+}
+
+model Account {
+  id                String      @id @default(uuid()) @db.Uuid
+  connectionId      String      @map("connection_id") @db.Uuid
+  providerAccountId String      @map("provider_account_id")
+  institutionName   String      @map("institution_name")
+  accountName       String      @map("account_name")
+  type              AccountType @default(credit)
+  subtype           String?
+  last4             String?     @db.VarChar(4)
+  mask              String?
+  isIncluded        Boolean     @default(true) @map("is_included")
+  createdAt         DateTime    @default(now()) @map("created_at")
+
+  connection   Connection    @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  userCard     UserCard?
+
+  @@unique([connectionId, providerAccountId])
+  @@map("accounts")
+}
+
+// ─── Transactions ───
+
+enum SpendCategory {
+  grocery
+  dining
+  travel
+  transit_rideshare
+  gas
+  drugstore
+  streaming_subscriptions
+  online_shopping
+  other
+}
+
+model Transaction {
+  id                     String         @id @default(uuid()) @db.Uuid
+  accountId              String         @map("account_id") @db.Uuid
+  providerTransactionId  String         @map("provider_transaction_id")
+  date                   DateTime       @db.Date
+  amount                 Decimal        @db.Decimal(12, 2)
+  description            String
+  merchantName           String?        @map("merchant_name")
+  normalizedMerchantName String?        @map("normalized_merchant_name")
+  category               SpendCategory?
+  mccCode                String?        @map("mcc_code") @db.VarChar(4)
+  pending                Boolean        @default(false)
+  currency               String         @default("USD") @db.VarChar(3)
+  createdAt              DateTime       @default(now()) @map("created_at")
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, providerTransactionId])
+  @@index([accountId, date])
+  @@index([accountId, category])
+  @@map("transactions")
+}
+
+model UserMerchantOverride {
+  id                String         @id @default(uuid()) @db.Uuid
+  userId            String         @map("user_id") @db.Uuid
+  originalName      String         @map("original_name")
+  correctedName     String?        @map("corrected_name")
+  correctedCategory SpendCategory? @map("corrected_category")
+  createdAt         DateTime       @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, originalName])
+  @@map("user_merchant_overrides")
+}
+
+// ─── Card Catalog ───
+
+enum CardNetwork {
+  visa
+  mastercard
+  amex
+  discover
+}
+
+enum RewardType {
+  cashback
+  points
+  miles
+}
+
+model CardProduct {
+  id             String      @id @default(uuid()) @db.Uuid
+  issuer         String
+  productName    String      @map("product_name")
+  network        CardNetwork
+  annualFee      Decimal     @default(0) @map("annual_fee") @db.Decimal(8, 2)
+  rewardType     RewardType  @map("reward_type")
+  baseMultiplier Decimal     @default(1) @map("base_multiplier") @db.Decimal(5, 2)
+  multipliers    Json        @default("[]") // CategoryMultiplier[]
+  caveats        Json        @default("[]") // string[]
+  isActive       Boolean     @default(true) @map("is_active")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  userCards UserCard[]
+
+  @@unique([issuer, productName])
+  @@map("card_products")
+}
+
+// ─── User Cards ───
+
+model UserCard {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  accountId       String?  @unique @map("account_id") @db.Uuid
+  cardProductId   String   @map("card_product_id") @db.Uuid
+  matchConfidence Decimal  @default(0) @map("match_confidence") @db.Decimal(3, 2)
+  userConfirmed   Boolean  @default(false) @map("user_confirmed")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account      Account?      @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  cardProduct  CardProduct   @relation(fields: [cardProductId], references: [id])
+  welcomeOffer WelcomeOffer?
+
+  @@map("user_cards")
+}
+
+// ─── Welcome Offers ───
+
+enum OfferStatus {
+  active
+  completed
+  missed
+  expired
+}
+
+model WelcomeOffer {
+  id                String      @id @default(uuid()) @db.Uuid
+  userCardId        String      @unique @map("user_card_id") @db.Uuid
+  requiredSpend     Decimal     @map("required_spend") @db.Decimal(10, 2)
+  deadlineDate      DateTime    @map("deadline_date") @db.Date
+  startDate         DateTime?   @map("start_date") @db.Date
+  rewardValue       Decimal?    @map("reward_value") @db.Decimal(10, 2)
+  rewardDescription String?     @map("reward_description")
+  status            OfferStatus @default(active)
+  createdAt         DateTime    @default(now()) @map("created_at")
+  updatedAt         DateTime    @updatedAt @map("updated_at")
+
+  userCard      UserCard       @relation(fields: [userCardId], references: [id], onDelete: Cascade)
+  offerProgress OfferProgress?
+
+  @@map("welcome_offers")
+}
+
+model OfferProgress {
+  id             String   @id @default(uuid()) @db.Uuid
+  welcomeOfferId String   @unique @map("welcome_offer_id") @db.Uuid
+  eligibleSpend  Decimal  @map("eligible_spend") @db.Decimal(10, 2)
+  lastComputedAt DateTime @map("last_computed_at")
+
+  welcomeOffer WelcomeOffer @relation(fields: [welcomeOfferId], references: [id], onDelete: Cascade)
+
+  @@map("offer_progress")
+}
+
+// ─── Reminders ───
+
+enum ReminderType {
+  welcome_offer
+  card_renewal
+  general
+}
+
+model Reminder {
+  id          String       @id @default(uuid()) @db.Uuid
+  userId      String       @map("user_id") @db.Uuid
+  type        ReminderType
+  referenceId String?      @map("reference_id") @db.Uuid
+  scheduledAt DateTime     @map("scheduled_at")
+  sentAt      DateTime?    @map("sent_at")
+  message     String
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, scheduledAt])
+  @@map("reminders")
+}
+
+// ─── Chat ───
+
+enum ChatRole {
+  user
+  assistant
+  system
+}
+
+model ChatSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages ChatMessage[]
+
+  @@map("chat_sessions")
+}
+
+model ChatMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  sessionId String   @map("session_id") @db.Uuid
+  role      ChatRole
+  content   String
+  toolCalls Json?    @map("tool_calls")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("chat_messages")
+}
+
+// ─── Audit ───
+
+enum AuditAction {
+  link_account
+  unlink_account
+  delete_data
+  export_data
+  update_preferences
+  confirm_card_match
+}
+
+model AuditLog {
+  id        String      @id @default(uuid()) @db.Uuid
+  userId    String      @map("user_id") @db.Uuid
+  action    AuditAction
+  details   Json?
+  ipAddress String?     @map("ip_address")
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}

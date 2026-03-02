@@ -6,7 +6,7 @@ This file provides guidance for AI assistants (Claude and others) working in thi
 
 **Repository:** naumanlakhani/forclaude
 **Remote:** http://local_proxy@127.0.0.1:22063/git/naumanlakhani/forclaude
-**Current State:** Newly initialized repository — no source files exist yet.
+**Current State:** RewardWise — credit card rewards optimization app (TypeScript monorepo).
 
 This file should be updated whenever the project's structure, language, framework, or conventions change.
 
@@ -50,88 +50,100 @@ Since the repository currently has no source code, the sections below are placeh
 
 ### Project Type & Language
 
-_Not yet determined. Update this section once a language/framework is chosen._
-
-Common setups to document here:
-- Language and version (e.g., Node.js 20, Python 3.12, Go 1.22)
-- Framework (e.g., React, FastAPI, Gin)
-- Package manager (e.g., npm, pip, cargo, go modules)
+- **Language:** TypeScript 5.7+ (strict mode)
+- **Runtime:** Node.js 20+
+- **Frontend:** React 19 + Vite 6 + Tailwind CSS
+- **Backend:** Fastify 5 + tRPC 11
+- **Database:** PostgreSQL (Prisma 6 ORM)
+- **Auth:** Supabase Auth (JWT)
+- **Package manager:** npm 10 (workspaces)
+- **Monorepo tool:** Turborepo
 
 ### Directory Structure
 
 ```
 /
-├── CLAUDE.md          # This file
-└── (no files yet)
+├── apps/
+│   ├── api/                   # Fastify + tRPC backend
+│   │   └── src/
+│   │       ├── trpc/          # tRPC router, context, middleware
+│   │       ├── routes/        # REST webhooks (Plaid, MX)
+│   │       ├── services/      # Business logic
+│   │       └── workers/       # BullMQ background jobs
+│   └── web/                   # React + Vite frontend
+│       └── src/
+│           ├── pages/         # Route pages (Dashboard, Cards, Coach, Offers)
+│           └── components/    # Shared UI components
+├── packages/
+│   ├── shared/                # Canonical types, zod schemas, enums
+│   ├── db/                    # Prisma schema, migrations, seed data
+│   ├── rewards-engine/        # Deterministic card recommendation logic
+│   └── llm-adapter/           # Provider-agnostic LLM client (Claude/OpenAI)
+├── turbo.json
+├── tsconfig.base.json
+├── .env.example
+└── CLAUDE.md
 ```
-
-Update this tree as the project grows.
 
 ### Install Dependencies
 
-_Not yet applicable. Document the install command once a package manager is set up._
-
-Example patterns:
-
 ```bash
-# Node.js
 npm install
-
-# Python
-pip install -r requirements.txt
-
-# Rust
-cargo build
-
-# Go
-go mod download
 ```
 
 ### Running the Project
 
-_Not yet applicable. Document the run command once defined._
+```bash
+# Start both API and web dev servers
+npm run dev
+
+# API only (port 3001)
+cd apps/api && npm run dev
+
+# Web only (port 5173, proxies /trpc to API)
+cd apps/web && npm run dev
+```
+
+Before running, copy `.env.example` to `.env` and fill in required values (DATABASE_URL, Supabase keys).
+
+### Database
+
+```bash
+# Generate Prisma client (after schema changes)
+npm run db:generate
+
+# Push schema to database
+npm run db:push
+
+# Seed card catalog
+npm run db:seed
+```
 
 ### Testing
 
-_Not yet applicable. Document test commands once a test framework is set up._
-
-Example patterns:
-
 ```bash
-# Node.js / Jest
+# Run all tests
 npm test
 
-# Python / pytest
-pytest
-
-# Go
-go test ./...
-
-# Rust
-cargo test
+# Run rewards engine tests
+npx vitest run packages/rewards-engine/src/__tests__/
 ```
 
 Always run tests before committing changes. Fix all failures before pushing.
 
 ### Linting & Formatting
 
-_Not yet applicable. Document lint/format commands once tooling is configured._
-
-Example patterns:
-
 ```bash
-# JavaScript / TypeScript
-npm run lint
-npm run format
-
-# Python
-ruff check .
-black .
-
-# Go
-go vet ./...
-gofmt -w .
+# Typecheck all packages
+npm run typecheck
 ```
+
+### Architecture Notes
+
+- **Deterministic math, generative language:** The rewards engine (`packages/rewards-engine`) is pure TypeScript with no LLM dependency. The LLM Spend Coach calls deterministic tools for recommendations; it only generates conversational responses.
+- **Provider-agnostic abstractions:** Financial aggregators (Plaid/MX) are normalized into canonical types. LLM providers (Claude/OpenAI) share a common interface. Switch via env config.
+- **Card catalog:** Seeded in `packages/db/src/seed.ts`. Contains ~15 popular cards with multipliers, caps, and caveats.
+- **Welcome offer safety:** The engine will not recommend routing spend to a bonus card if it would require unsafe daily spending (\>$100/day).
 
 ---
 
